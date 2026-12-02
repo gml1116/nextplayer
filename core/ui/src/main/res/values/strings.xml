@@ -15,7 +15,14 @@
     <string name="settings_import_success">Settings imported</string>
     <string name="settings_import_failed">Could not finish importing settings. Please try again.</string>
     <string name="settings_import_invalid">Could not read this file, or it contains no supported JSON settings</string>
-    <string name="app_name" translatable="false">Next Player</string>
+    <string name="app_name" translatable="false">Next Player Plus</string>
+    <string name="smb_recursive_playback">Include subfolders</string>
+    <string name="smb_recursive_ordered">Play in order, including subfolders</string>
+    <string name="smb_recursive_shuffle">Shuffle, including subfolders</string>
+    <string name="smb_scan_progress">Folders: %1$d · Videos: %2$d · Skipped folders: %3$d</string>
+    <string name="smb_scan_partial">Some folders could not be read. Play the videos found?</string>
+    <string name="smb_scan_empty">No videos found.</string>
+    <string name="smb_scan_failed">Scan failed or the queue is too large. Check the connection and access permissions, or try a smaller folder.</string>
     <string name="about_description">Version, support, credits</string>
     <string name="about_name">About</string>
     <string name="appearance_description">Adjust the app to your liking</string>

@@ -31,6 +31,11 @@ class PlayerApi(private val intent: Intent) {
     fun applyPlaybackSpeed(player: Player) {
         playbackSpeed?.let(player::setPlaybackSpeed)
     }
+
+    /** A preordered browser queue must not inherit shuffle from a previous session. */
+    fun applyQueueOrder(player: Player) {
+        if (boolean(EXTRA_KEEP_QUEUE_ORDER) == true) player.shuffleModeEnabled = false
+    }
     val videoVisible: Boolean get() = boolean("video") ?: true
     val suppressErrorMessage: Boolean get() = boolean("suppress_error_message") == true
     val dpadUpDown: Int? get() = (value("keys.dpad_up_down") as? Int)?.takeIf { it in 0..1 }
@@ -229,6 +234,7 @@ class PlayerApi(private val intent: Intent) {
     }
 
     companion object {
+        const val EXTRA_KEEP_QUEUE_ORDER = "nextplayer.keep_queue_order"
         const val API_PLAYBACK_SPEED = "playback_speed"
         const val API_BACKGROUND = "background"
         const val API_TITLE = "title"

@@ -367,7 +367,7 @@ sealed class ThumbnailStrategy {
  * Uses a scaling approach to sample the center region and compares pixels to the center color.
  * Returns true if [threshold] (default 95%) or more of sampled pixels are similar.
  */
-private fun isSolidColor(bitmap: Bitmap, threshold: Float = 0.7f): Boolean {
+internal fun isSolidColor(bitmap: Bitmap, threshold: Float = 0.7f): Boolean {
     val width = bitmap.width
     val height = bitmap.height
 

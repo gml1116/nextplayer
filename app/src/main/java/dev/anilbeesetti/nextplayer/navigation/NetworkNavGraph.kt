@@ -30,6 +30,7 @@ fun EntryProviderScope<NavKey>.networkNavGraph(context: Context, backStack: NavB
             context.startPlayback(
                 uris = uris,
                 startUri = startUri,
+                forcePlaylistOrder = true,
             )
         },
         onNavigateToFolder = { id, path ->

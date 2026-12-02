@@ -9,6 +9,8 @@ import coil3.request.crossfade
 import dev.anilbeesetti.nextplayer.core.common.di.DispatchersModule
 import dev.anilbeesetti.nextplayer.core.data.DataModule
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
+import dev.anilbeesetti.nextplayer.core.media.network.NetworkClientFactory
+import dev.anilbeesetti.nextplayer.core.media.network.NetworkConnectionResolver
 import dev.anilbeesetti.nextplayer.core.model.ThumbnailGenerationStrategy
 import dev.anilbeesetti.nextplayer.feature.network.NetworkModule
 import dev.anilbeesetti.nextplayer.feature.player.PlayerModule
@@ -43,8 +45,31 @@ class AppModule {
     fun provideImageLoader(
         context: Context,
         preferencesRepository: PreferencesRepository,
+        networkConnectionResolver: NetworkConnectionResolver,
+        networkClientFactory: NetworkClientFactory,
     ): ImageLoader = ImageLoader.Builder(context = context)
         .components {
+            add(
+                NetworkThumbnailFetcher.Factory(
+                    resolver = networkConnectionResolver,
+                    clients = networkClientFactory,
+                    strategy = {
+                        val preferences = preferencesRepository.applicationPreferences.value
+                        when (preferences.thumbnailGenerationStrategy) {
+                            ThumbnailGenerationStrategy.FIRST_FRAME -> ThumbnailStrategy.FirstFrame
+
+                            ThumbnailGenerationStrategy.FRAME_AT_PERCENTAGE ->
+                                ThumbnailStrategy.FrameAtPercentage(
+                                    preferences.thumbnailFramePosition,
+                                )
+
+                            ThumbnailGenerationStrategy.HYBRID -> ThumbnailStrategy.Hybrid(
+                                preferences.thumbnailFramePosition,
+                            )
+                        }
+                    },
+                ),
+            )
             add(
                 VideoThumbnailDecoder.Factory(
                     thumbnailStrategy = {

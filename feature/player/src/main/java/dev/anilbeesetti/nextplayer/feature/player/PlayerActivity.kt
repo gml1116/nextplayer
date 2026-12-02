@@ -596,6 +596,7 @@ class PlayerActivity : ComponentActivity() {
         position: Long,
     ) {
         val controller = mediaController ?: return
+        request.applyQueueOrder(controller)
         if (!request.launchInBackground) {
             // Wait until the service has accepted the queue before handing it the grants.
             pendingGrantItems = items

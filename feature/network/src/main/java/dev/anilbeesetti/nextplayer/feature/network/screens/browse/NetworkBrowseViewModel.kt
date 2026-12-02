@@ -15,17 +15,25 @@ import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.MediaLayoutMode
 import dev.anilbeesetti.nextplayer.core.model.NetworkConnection
 import dev.anilbeesetti.nextplayer.core.model.NetworkFile
+import dev.anilbeesetti.nextplayer.core.model.NetworkProtocol
 import dev.anilbeesetti.nextplayer.core.model.Sort
 import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.InjectedParam
 import org.koin.core.annotation.KoinViewModel
 
@@ -37,6 +45,11 @@ data class NetworkBrowseUiState(
     val preferences: ApplicationPreferences = ApplicationPreferences(),
     val isLoading: Boolean = true,
     val error: NetworkBrowseError? = null,
+    val supportsRecursivePlayback: Boolean = false,
+    val scan: SmbScanProgress? = null,
+    val scanFinished: Boolean = false,
+    val scanFailed: Boolean = false,
+    val thumbnailUris: Map<String, Uri> = emptyMap(),
 )
 
 data class NetworkBrowseHostKeyMismatch(
@@ -76,6 +89,8 @@ class NetworkBrowseViewModel(
     private val connection = MutableStateFlow<NetworkConnection?>(value = null)
     private var client: NetworkClient? = null
     private var currentPath: String? = path
+    private var scanJob: Job? = null
+    private var scannedVideos: List<Uri> = emptyList()
 
     private val stateInternal = MutableStateFlow(value = NetworkBrowseUiState())
     override val state: StateFlow<NetworkBrowseUiState> = stateInternal.asStateFlow()
@@ -169,6 +184,9 @@ class NetworkBrowseViewModel(
                 client ?: clientFactory.create(connection = conn).also { client = it }
             if (currentPath == null) currentPath = activeClient.rootPath
             connection.value = conn
+            stateInternal.update {
+                it.copy(supportsRecursivePlayback = conn.protocol == NetworkProtocol.SMB)
+            }
             if (!activeClient.isConnected()) {
                 val connected = activeClient.connect()
                 if (connected.isFailure) {
@@ -211,6 +229,17 @@ class NetworkBrowseViewModel(
                                     it.preferences.networkSortOrder,
                                 ).networkFileComparator(),
                             ),
+                            thumbnailUris = if (conn.protocol == NetworkProtocol.SMB) {
+                                visible.filter { !it.isDirectory }.associate {
+                                    it.path to
+                                        NetworkUri.build(
+                                            conn,
+                                            it.path,
+                                        )
+                                }
+                            } else {
+                                emptyMap()
+                            },
                             isLoading = false,
                         )
                     }
@@ -234,7 +263,10 @@ class NetworkBrowseViewModel(
 
     override fun onAction(action: NetworkBrowseAction) {
         when (action) {
-            is NetworkBrowseAction.NavigateUp -> output.navigateUp()
+            is NetworkBrowseAction.NavigateUp -> {
+                cancelScan()
+                output.navigateUp()
+            }
 
             is NetworkBrowseAction.OpenFolder -> output.openFolder(
                 connectionId,
@@ -258,6 +290,12 @@ class NetworkBrowseViewModel(
             is NetworkBrowseAction.PlayAll -> stateInternal.value.files.firstOrNull {
                 !it.isDirectory
             }?.let(block = ::playVideo)
+
+            is NetworkBrowseAction.ScanRecursively -> scanRecursively(action.shuffle)
+
+            is NetworkBrowseAction.CancelScan -> cancelScan()
+
+            is NetworkBrowseAction.PlayScanned -> playScanned()
         }
     }
 
@@ -287,6 +325,99 @@ class NetworkBrowseViewModel(
         )
     }
 
+    private fun scanRecursively(shuffle: Boolean) {
+        val conn = connection.value ?: return
+        val root = currentPath ?: return
+        if (conn.protocol != NetworkProtocol.SMB || scanJob != null) return
+        scannedVideos = emptyList()
+        val preferences = stateInternal.value.preferences
+        stateInternal.update {
+            it.copy(
+                scan = SmbScanProgress(),
+                scanFinished = false,
+                scanFailed = false,
+            )
+        }
+        scanJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val job = currentCoroutineContext()[Job]
+            var scanClient: NetworkClient? = null
+            try {
+                scanClient = clientFactory.create(conn)
+                scanClient.connect().getOrThrow()
+                val result = SmbRecursiveScanner(
+                    scanClient,
+                    Sort(
+                        preferences.networkSortBy,
+                        preferences.networkSortOrder,
+                    ).networkFileComparator(),
+                ).scan(root) { progress ->
+                    stateInternal.update { it.copy(scan = progress) }
+                }
+                currentCoroutineContext().ensureActive()
+                val uris = result.videos.map {
+                    NetworkUri.build(
+                        conn,
+                        it.path,
+                    )
+                }.distinct()
+                // The existing player accepts an explicit URI list in an Android intent. Keep the
+                // request comfortably below Binder's shared transaction limit; never truncate it.
+                check(uris.sumOf { it.toString().length.toLong() * 2 + 100 } <= 300_000) {
+                    "Playback queue too large"
+                }
+                scannedVideos = if (shuffle) uris.shuffled() else uris
+                stateInternal.update { it.copy(scanFinished = true) }
+                if (result.skippedFolders == 0 && scannedVideos.isNotEmpty()) playScanned()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                stateInternal.update {
+                    it.copy(
+                        scanFinished = true,
+                        scanFailed = true,
+                    )
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { scanClient?.disconnect() }
+                }
+                if (scanJob == job) scanJob = null
+            }
+        }
+        scanJob?.start()
+    }
+
+    private fun playScanned() {
+        if (stateInternal.value.scanFailed) return
+        val videos = scannedVideos
+        val first = videos.firstOrNull() ?: return
+        scannedVideos = emptyList()
+        stateInternal.update {
+            it.copy(
+                scan = null,
+                scanFinished = false,
+            )
+        }
+        output.playVideos(
+            videos,
+            first,
+        )
+    }
+
+    private fun cancelScan() {
+        scanJob?.cancel()
+        scanJob = null
+        scannedVideos = emptyList()
+        stateInternal.update {
+            it.copy(
+                scan = null,
+                scanFinished = false,
+                scanFailed = false,
+            )
+        }
+    }
+
     override fun onCleared() {
         val client = client ?: return
         // Best-effort disconnect on a detached IO scope, since viewModelScope is already cancelled.
@@ -303,6 +434,9 @@ sealed interface NetworkBrowseAction {
     data object Retry : NetworkBrowseAction
     data class PlayVideo(val file: NetworkFile) : NetworkBrowseAction
     data object PlayAll : NetworkBrowseAction
+    data class ScanRecursively(val shuffle: Boolean) : NetworkBrowseAction
+    data object CancelScan : NetworkBrowseAction
+    data object PlayScanned : NetworkBrowseAction
 }
 
 private fun Throwable.toNetworkBrowseError(): NetworkBrowseError {

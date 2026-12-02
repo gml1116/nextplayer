@@ -1,5 +1,6 @@
 package dev.anilbeesetti.nextplayer.feature.network.screens.browse
 
+import android.net.Uri
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,8 +25,11 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -35,6 +39,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -56,8 +62,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import dev.anilbeesetti.nextplayer.core.common.Utils
 import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
+import dev.anilbeesetti.nextplayer.core.media.network.NetworkThumbnail
 import dev.anilbeesetti.nextplayer.core.model.MediaLayoutMode
 import dev.anilbeesetti.nextplayer.core.model.NetworkFile
 import dev.anilbeesetti.nextplayer.core.model.Sort
@@ -89,6 +98,9 @@ internal fun NetworkBrowseScreenContent(
     onAction: (NetworkBrowseAction) -> Unit,
 ) {
     var showQuickSettings by rememberSaveable { mutableStateOf(value = false) }
+    var showRecursiveMenu by remember { mutableStateOf(false) }
+    val thumbnailVersion = "${state.preferences.thumbnailGenerationStrategy}:" +
+        state.preferences.thumbnailFramePosition
     val isGrid = state.preferences.networkMediaLayoutMode == MediaLayoutMode.GRID
     val context = LocalContext.current
     val isTv = remember { context.isTelevision }
@@ -111,6 +123,48 @@ internal fun NetworkBrowseScreenContent(
                     }
                 },
                 actions = {
+                    if (state.supportsRecursivePlayback && !state.isLoading &&
+                        state.error == null
+                    ) {
+                        Box {
+                            FilledTonalIconButton(
+                                onClick = { showRecursiveMenu = true },
+                                modifier = Modifier.tvFocusRing(),
+                            ) {
+                                Icon(
+                                    NextIcons.MoreVert,
+                                    stringResource(R.string.smb_recursive_playback),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showRecursiveMenu,
+                                onDismissRequest = { showRecursiveMenu = false },
+                            ) {
+                                listOf(
+                                    false,
+                                    true,
+                                ).forEach { shuffle ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (shuffle) {
+                                                        R.string.smb_recursive_shuffle
+                                                    } else {
+                                                        R.string.smb_recursive_ordered
+                                                    },
+                                                ),
+                                            )
+                                        },
+                                        onClick = {
+                                            showRecursiveMenu = false
+                                            onAction(NetworkBrowseAction.ScanRecursively(shuffle))
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     FilledTonalIconButton(
                         onClick = { showQuickSettings = true },
                         modifier = Modifier.tvFocusRing(),
@@ -302,6 +356,9 @@ internal fun NetworkBrowseScreenContent(
                                         val history = state.playbackHistory[file.path]
                                         NetworkFileItem(
                                             file = file,
+                                            thumbnailUri = state.thumbnailUris[file.path],
+                                            thumbnailVersion = thumbnailVersion,
+                                            showThumbnail = state.preferences.showThumbnailField,
                                             isGrid = isGrid,
                                             isFirstItem = index == 0,
                                             isLastItem = index == files.lastIndex,
@@ -334,6 +391,53 @@ internal fun NetworkBrowseScreenContent(
             }
         }
     }
+    state.scan?.let { scan ->
+        AlertDialog(
+            onDismissRequest = { onAction(NetworkBrowseAction.CancelScan) },
+            title = { Text(stringResource(R.string.smb_recursive_playback)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!state.scanFinished) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(
+                        stringResource(
+                            R.string.smb_scan_progress,
+                            scan.folders,
+                            scan.videos,
+                            scan.skippedFolders,
+                        ),
+                    )
+                    Text(
+                        scan.path,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (state.scanFinished) {
+                        Text(
+                            stringResource(
+                                when {
+                                    state.scanFailed -> R.string.smb_scan_failed
+                                    scan.videos == 0 -> R.string.smb_scan_empty
+                                    else -> R.string.smb_scan_partial
+                                },
+                            ),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (state.scanFinished && !state.scanFailed && scan.videos > 0) {
+                    TextButton(onClick = { onAction(NetworkBrowseAction.PlayScanned) }) {
+                        Text(stringResource(R.string.play_all))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onAction(NetworkBrowseAction.CancelScan) }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
     if (showQuickSettings) {
         MediaQuickSettingsDialog(
             layoutMode = state.preferences.networkMediaLayoutMode,
@@ -363,6 +467,9 @@ internal fun NetworkBrowseScreenContent(
 @Composable
 private fun NetworkFileItem(
     file: NetworkFile,
+    thumbnailUri: Uri?,
+    thumbnailVersion: String,
+    showThumbnail: Boolean,
     isGrid: Boolean,
     isFirstItem: Boolean,
     isLastItem: Boolean,
@@ -394,6 +501,9 @@ private fun NetworkFileItem(
             {
                 NetworkFileThumbnail(
                     file = file,
+                    thumbnailUri = thumbnailUri,
+                    thumbnailVersion = thumbnailVersion,
+                    showThumbnail = showThumbnail,
                     playedPercentage = playedPercentage,
                     isGrid = false,
                 )
@@ -408,6 +518,9 @@ private fun NetworkFileItem(
                 ) {
                     NetworkFileThumbnail(
                         file = file,
+                        thumbnailUri = thumbnailUri,
+                        thumbnailVersion = thumbnailVersion,
+                        showThumbnail = showThumbnail,
                         playedPercentage = playedPercentage,
                         isGrid = true,
                     )
@@ -449,7 +562,14 @@ private fun NetworkFileItem(
 }
 
 @Composable
-private fun NetworkFileThumbnail(file: NetworkFile, playedPercentage: Float?, isGrid: Boolean) {
+private fun NetworkFileThumbnail(
+    file: NetworkFile,
+    thumbnailUri: Uri?,
+    thumbnailVersion: String,
+    showThumbnail: Boolean,
+    playedPercentage: Float?,
+    isGrid: Boolean,
+) {
     if (file.isDirectory) {
         Box(
             modifier = if (isGrid) Modifier else Modifier.padding(horizontal = 8.dp),
@@ -488,6 +608,35 @@ private fun NetworkFileThumbnail(file: NetworkFile, playedPercentage: Float?, is
                 tint = MaterialTheme.colorScheme.surfaceColorAtElevation(100.dp),
                 modifier = Modifier.fillMaxSize(fraction = 0.5f),
             )
+            if (showThumbnail && thumbnailUri != null) {
+                val context = LocalContext.current
+                val request = remember(
+                    thumbnailUri,
+                    file.size,
+                    file.modified,
+                    thumbnailVersion,
+                ) {
+                    val version = "${file.size}:${file.modified}:$thumbnailVersion"
+                    val key = "smb-preview-v1:$thumbnailUri:$version"
+                    ImageRequest.Builder(context)
+                        .data(
+                            NetworkThumbnail(
+                                thumbnailUri,
+                                file.size,
+                                key,
+                            ),
+                        )
+                        .memoryCacheKey(key)
+                        .diskCacheKey(key)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             if (playedPercentage != null) {
                 if (isGrid) {
                     Box(

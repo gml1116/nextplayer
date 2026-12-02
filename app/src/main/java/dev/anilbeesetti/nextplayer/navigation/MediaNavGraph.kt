@@ -45,16 +45,23 @@ internal fun Context.startPlayback(
     uris: List<Uri>,
     startUri: Uri? = null,
     grantReadPermission: Boolean = false,
+    forcePlaylistOrder: Boolean = false,
 ) {
     val uri = startUri?.takeIf(predicate = uris::contains) ?: uris.firstOrNull() ?: return
     startPlayback(
         uri = uri,
         playlist = uris,
         grantReadPermission = grantReadPermission,
+        forcePlaylistOrder = forcePlaylistOrder,
     )
 }
 
-private fun Context.startPlayback(uri: Uri, playlist: List<Uri>?, grantReadPermission: Boolean) {
+private fun Context.startPlayback(
+    uri: Uri,
+    playlist: List<Uri>?,
+    grantReadPermission: Boolean,
+    forcePlaylistOrder: Boolean = false,
+) {
     if (grantReadPermission) {
         (playlist ?: listOf(element = uri)).forEach {
             grantUriPermission(
@@ -79,6 +86,12 @@ private fun Context.startPlayback(uri: Uri, playlist: List<Uri>?, grantReadPermi
                 PlayerApi.API_PLAYLIST,
                 ArrayList(it),
             )
+            if (forcePlaylistOrder) {
+                putExtra(
+                    PlayerApi.EXTRA_KEEP_QUEUE_ORDER,
+                    true,
+                )
+            }
         }
         if (grantReadPermission) addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }

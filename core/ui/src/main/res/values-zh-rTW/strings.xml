@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="smb_recursive_playback">包含子目錄</string>
+    <string name="smb_recursive_ordered">依序播放（含所有子目錄）</string>
+    <string name="smb_recursive_shuffle">隨機播放（含所有子目錄）</string>
+    <string name="smb_scan_progress">已檢查目錄：%1$d · 影片：%2$d · 略過目錄：%3$d</string>
+    <string name="smb_scan_partial">部分目錄無法讀取。是否播放已找到的影片？</string>
+    <string name="smb_scan_empty">找不到影片。</string>
+    <string name="smb_scan_failed">掃描失敗或播放佇列過大。請檢查連線及存取權限，或選擇較小的目錄。</string>
     <string name="delete_file">以下檔案將會被永久地刪除</string>
     <string name="size">大小</string>
     <string name="high_contrast_dark_theme_desc">深色主題使用純黑色背景</string>

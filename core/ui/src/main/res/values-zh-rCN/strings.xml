@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="smb_recursive_playback">包含子目录</string>
+    <string name="smb_recursive_ordered">顺序播放（含所有子目录）</string>
+    <string name="smb_recursive_shuffle">随机播放（含所有子目录）</string>
+    <string name="smb_scan_progress">已检查目录：%1$d · 视频：%2$d · 跳过目录：%3$d</string>
+    <string name="smb_scan_partial">部分目录无法读取。是否播放已找到的视频？</string>
+    <string name="smb_scan_empty">未找到视频。</string>
+    <string name="smb_scan_failed">扫描失败或播放队列过大。请检查连接及访问权限，或选择较小的目录。</string>
     <string name="settings_export">导出设置</string>
     <string name="settings_export_description">将设置保存到 JSON 文件</string>
     <string name="settings_import">导入设置</string>

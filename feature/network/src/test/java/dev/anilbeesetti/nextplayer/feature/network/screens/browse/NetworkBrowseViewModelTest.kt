@@ -17,11 +17,13 @@ import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.feature.network.MainDispatcherRule
 import java.io.InputStream
 import java.util.Date
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -440,6 +442,159 @@ class NetworkBrowseViewModelTest {
             )
         }
 
+    @Test
+    fun `recursive playback reuses saved connection URIs across folders`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val requests = mutableListOf<Pair<List<Uri>, Uri>>()
+            val conn = connection().copy(protocol = NetworkProtocol.SMB)
+            val viewModel = viewModel(
+                conn = conn,
+                path = "共享",
+                listing = { path ->
+                    Result.success(
+                        if (path == "共享") {
+                            listOf(
+                                NetworkFile(
+                                    "子",
+                                    "共享/子",
+                                    true,
+                                ),
+                                NetworkFile(
+                                    "片 #%.mp4",
+                                    "共享/片 #%.mp4",
+                                    false,
+                                ),
+                            )
+                        } else {
+                            listOf(
+                                NetworkFile(
+                                    "第2集.mkv",
+                                    "共享/子/第2集.mkv",
+                                    false,
+                                ),
+                            )
+                        },
+                    )
+                },
+                onPlayVideos = { uris, first -> requests.add(uris to first) },
+            )
+            advanceUntilIdle()
+            viewModel.onAction(NetworkBrowseAction.ScanRecursively(shuffle = false))
+            advanceUntilIdle()
+            val queue = listOf(
+                "共享/片 #%.mp4",
+                "共享/子/第2集.mkv",
+            ).map {
+                NetworkUri.build(
+                    conn,
+                    it,
+                )
+            }
+            assertEquals(
+                listOf(queue to queue.first()),
+                requests,
+            )
+            assertNull(viewModel.state.value.scan)
+        }
+
+    @Test
+    fun `partial scan requires confirmation and shuffle retains every unique video`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val requests = mutableListOf<Pair<List<Uri>, Uri>>()
+            val files = (1..20).map {
+                NetworkFile(
+                    "$it.mp4",
+                    "$it.mp4",
+                    false,
+                )
+            }
+            val conn = connection().copy(protocol = NetworkProtocol.SMB)
+            val viewModel = viewModel(
+                conn = conn,
+                listing = { path ->
+                    if (path.trim('/').isEmpty()) {
+                        Result.success(
+                            files + files + NetworkFile(
+                                "private",
+                                "private",
+                                true,
+                            ),
+                        )
+                    } else {
+                        Result.failure(IllegalStateException("Denied"))
+                    }
+                },
+                onPlayVideos = { uris, first -> requests.add(uris to first) },
+            )
+            advanceUntilIdle()
+            viewModel.onAction(NetworkBrowseAction.ScanRecursively(shuffle = true))
+            advanceUntilIdle()
+            assertTrue(requests.isEmpty())
+            assertTrue(viewModel.state.value.scanFinished)
+            assertEquals(
+                1,
+                viewModel.state.value.scan?.skippedFolders,
+            )
+            viewModel.onAction(NetworkBrowseAction.PlayScanned)
+            assertEquals(
+                files.map {
+                    NetworkUri.build(
+                        conn,
+                        it.path,
+                    )
+                }.toSet(),
+                requests.single().first.toSet(),
+            )
+            assertEquals(
+                20,
+                requests.single().first.size,
+            )
+            assertEquals(
+                requests.single().first.first(),
+                requests.single().second,
+            )
+        }
+
+    @Test
+    fun `cancelled scan never starts playback and can be restarted`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val gate = CompletableDeferred<Result<List<NetworkFile>>>()
+            var calls = 0
+            val viewModel = viewModel(
+                conn = connection().copy(protocol = NetworkProtocol.SMB),
+                listing = {
+                    calls++
+                    if (calls == 2) gate.await() else Result.success(emptyList())
+                },
+                onPlayVideos = { _, _ -> error("Cancelled scan must not play") },
+            )
+            advanceUntilIdle()
+            viewModel.onAction(NetworkBrowseAction.ScanRecursively(false))
+            runCurrent()
+            assertTrue(viewModel.state.value.scan != null)
+            viewModel.onAction(NetworkBrowseAction.CancelScan)
+            gate.complete(
+                Result.success(
+                    listOf(
+                        NetworkFile(
+                            "片.mp4",
+                            "片.mp4",
+                            false,
+                        ),
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.scan)
+            viewModel.onAction(NetworkBrowseAction.ScanRecursively(false))
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.scanFinished)
+            assertEquals(
+                0,
+                viewModel.state.value.scan?.videos,
+            )
+        }
+
     private fun viewModel(
         connectResult: Result<Unit> = Result.success(value = Unit),
         conn: NetworkConnection = connection(),
@@ -450,11 +605,13 @@ class NetworkBrowseViewModelTest {
         onPlayVideos: (List<Uri>, Uri) -> Unit = { _, _ -> },
         connectionDelayMillis: Long = 0,
         onListFiles: () -> Unit = {},
+        listing: (suspend (String) -> Result<List<NetworkFile>>)? = null,
     ): NetworkBrowseViewModel {
         val client = FakeNetworkClient(
             connectResult = connectResult,
             files = files,
             onListFiles = onListFiles,
+            listing = listing,
         )
         val factory = NetworkClientFactory { client }
         return NetworkBrowseViewModel(
@@ -508,6 +665,7 @@ private class FakeNetworkClient(
     private val connectResult: Result<Unit>,
     private val files: List<NetworkFile>,
     private val onListFiles: () -> Unit,
+    private val listing: (suspend (String) -> Result<List<NetworkFile>>)? = null,
 ) : NetworkClient {
     override val rootPath: String = "/"
 
@@ -519,7 +677,7 @@ private class FakeNetworkClient(
 
     override suspend fun listFiles(path: String): Result<List<NetworkFile>> {
         onListFiles()
-        return Result.success(value = files)
+        return listing?.invoke(path) ?: Result.success(value = files)
     }
 
     override suspend fun fileSize(path: String): Long = error(message = "Not used")

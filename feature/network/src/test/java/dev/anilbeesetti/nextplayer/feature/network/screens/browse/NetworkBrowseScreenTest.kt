@@ -233,12 +233,49 @@ class NetworkBrowseScreenTest {
         composeRule.onNodeWithText(text = "Videos (0)").assertDoesNotExist()
     }
 
+    @Test
+    fun `recursive actions are available even when only subfolders exist`() {
+        val actions = showScreen(
+            files = listOf(folder),
+            recursive = true,
+        )
+        composeRule.onNodeWithContentDescription("Include subfolders").performClick()
+        composeRule.onNodeWithText("Shuffle, including subfolders").performClick()
+        assertEquals(
+            listOf(NetworkBrowseAction.ScanRecursively(true)),
+            actions,
+        )
+    }
+
+    @Test
+    fun `scan displays current path counts and a working cancel action`() {
+        val actions = showScreen(
+            scan = SmbScanProgress(
+                5,
+                12,
+                1,
+                "共享/第2季",
+            ),
+        )
+        composeRule.onNodeWithText(
+            "Folders: 5 · Videos: 12 · Skipped folders: 1",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText("共享/第2季").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals(
+            listOf(NetworkBrowseAction.CancelScan),
+            actions,
+        )
+    }
+
     private fun showScreen(
         layout: MediaLayoutMode = MediaLayoutMode.LIST,
         files: List<NetworkFile> = listOf(
             folder,
             video,
         ),
+        recursive: Boolean = false,
+        scan: SmbScanProgress? = null,
     ): MutableList<NetworkBrowseAction> {
         val actions = mutableListOf<NetworkBrowseAction>()
         composeRule.setContent {
@@ -248,6 +285,8 @@ class NetworkBrowseScreenTest {
                         title = "WebDAV",
                         files = files,
                         isLoading = false,
+                        supportsRecursivePlayback = recursive,
+                        scan = scan,
                         preferences = ApplicationPreferences(networkMediaLayoutMode = layout),
                     ),
                     onAction = actions::add,
