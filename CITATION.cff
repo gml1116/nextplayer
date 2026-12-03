@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "This is a derivative community fork. Credit the upstream project below and identify this fork when referring to its modifications."
+type: software
+title: "Next Player Plus (community fork)"
+authors:
+  - name: "gml1116"
+repository-code: "https://github.com/gml1116/nextplayer"
+license: GPL-3.0
+preferred-citation:
+  type: software
+  title: "Next Player"
+  authors:
+    - name: "Next Player contributors"
+  repository-code: "https://github.com/anilbeesetti/nextplayer"
+  url: "https://github.com/anilbeesetti/nextplayer/tree/f0a8d72c7c8fe5b4129186d7e0302ac4187c5496"
+  commit: "f0a8d72c7c8fe5b4129186d7e0302ac4187c5496"
+  version: "0.21.0"

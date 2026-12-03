@@ -1,0 +1,13 @@
+Next Player Plus community modifications
+Modification maintainer: gml1116
+Modification date: 2026-12-03
+
+Based on Next Player, by the Next Player authors and contributors:
+https://github.com/anilbeesetti/nextplayer
+Base commit: f0a8d72c7c8fe5b4129186d7e0302ac4187c5496
+The original source declares version 0.21.0.
+
+Original authors retain attribution for the pre-existing code. This fork adds
+recursive SMB queues, network video previews, localization and Plus branding.
+See FORK_NOTES.md and CITATION.cff for immutable references and validation limits.
+The original GNU GPL v3.0 license and pre-existing source notices are retained.
